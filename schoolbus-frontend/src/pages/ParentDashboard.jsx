@@ -311,11 +311,14 @@ const ParentDashboard = () => {
     const fetchContacts = useCallback(async () => {
         setContactsLoading(true);
         try {
-            const res = await apiClient.get('/parent/contacts');
+            const params = selectedChild?.id
+                ? `?child_id=${encodeURIComponent(selectedChild.id)}`
+                : '';
+            const res = await apiClient.get(`/parent/contacts${params}`);
             setContacts(res.data || null);
         } catch { setContacts(null); }
         finally { setContactsLoading(false); }
-    }, []);
+    }, [selectedChild?.id]);
 
     const fetchProfile = useCallback(async () => {
         setProfileLoading(true);
@@ -365,7 +368,21 @@ const ParentDashboard = () => {
         const child = children.find(c => c.id === selectedChildId);
         setSelectedChild(child || null);
         setTripStatus(normalizeTripStatus(child?.trip_status));
-        setBusLocation(null);
+        // Show the most recently saved location immediately while waiting for
+        // the next Socket.IO location update.
+        const initialLat = Number(child?.current_lat ?? child?.latitude);
+        const initialLng = Number(child?.current_lng ?? child?.longitude);
+        if (Number.isFinite(initialLat) && Number.isFinite(initialLng) &&
+            (initialLat !== 0 || initialLng !== 0)) {
+            setBusLocation({
+                latitude: initialLat,
+                longitude: initialLng,
+                speed: Number(child?.speed) || 0,
+                timestamp: child?.last_location_update || child?.updated_at || null,
+            });
+        } else {
+            setBusLocation(null);
+        }
 
         if (child?.bus_id) {
             apiClient.get(`/buses/${child.bus_id}/stops`)
@@ -400,34 +417,34 @@ const ParentDashboard = () => {
         };
     }, [socket, isConnected, user?.id, emit, on]);
 
-    // 2. Join the specific bus room ONLY when the child changes
-    useEffect(() => {
-        if (!socket || !isConnected || !selectedChild?.bus_id) return;
-
-        emit('join-bus-room', selectedChild.bus_id);
-        console.log(`🚌 Parent successfully joined bus room: bus-${selectedChild.bus_id}`);
-
-        return () => {
-            if (socket) {
-                socket.emit('leave-bus-room', selectedChild.bus_id);
-            }
-        };
-    }, [socket, isConnected, selectedChild?.bus_id, emit]);
+    // Parent sockets are automatically joined to all buses assigned to their children.
+    // Do not leave a bus room when switching the selected child.
 
     useEffect(() => {
         if (!socket) return;
 
-        const unsubStarted = on('trip-started', () => {
+        const isSelectedBusEvent = (data) =>
+            Boolean(selectedChild?.bus_id && data?.bus_id != null &&
+                Number(data.bus_id) === Number(selectedChild.bus_id));
+
+        const isMyChildEvent = (data) =>
+            Boolean(data?.student_id != null &&
+                children.some(child => Number(child.id) === Number(data.student_id)));
+
+        const unsubStarted = on('trip-started', (data) => {
+            if (!isSelectedBusEvent(data)) return;
             setTripStatus('in_progress');
             fetchNotifications();
         });
-        const unsubEnded = on('trip-ended', () => {
+        const unsubEnded = on('trip-ended', (data) => {
+            if (!isSelectedBusEvent(data)) return;
             setTripStatus('completed');
             setBusLocation(null);
             fetchNotifications();
             if (activeView === 'history') fetchTripHistory();
         });
         const unsubLoc = on('bus-location-updated', (data) => {
+            if (!isSelectedBusEvent(data)) return;
             const lat = parseFloat(data.latitude);
             const lng = parseFloat(data.longitude);
             if (isNaN(lat) || isNaN(lng)) return;
@@ -440,6 +457,7 @@ const ParentDashboard = () => {
         });
 
         const unsubScanned = on('student-scanned', (data) => {
+            if (!isMyChildEvent(data)) return;
             console.log('📷 Parent heard student-scanned:', data);
             setStudentStatus(prev => ({
                 ...prev,
@@ -453,6 +471,7 @@ const ParentDashboard = () => {
         });
 
         const unsubApproach = on('stop-approaching', (data) => {
+            if (!isSelectedBusEvent(data)) return;
             console.log('📢 Parent heard stop-approaching:', data);
             showStopBanner({
                 type: 'approaching',
@@ -465,6 +484,7 @@ const ParentDashboard = () => {
         });
 
         const unsubStopArrived = on('stop-arrived', (data) => {
+            if (!isSelectedBusEvent(data)) return;
             console.log('📍 Parent heard stop-arrived:', data);
             showStopBanner({
                 type: 'arrived',
@@ -477,6 +497,7 @@ const ParentDashboard = () => {
         });
 
         const unsubPickedUp = on('student-picked-up', (data) => {
+            if (!isMyChildEvent(data)) return;
             console.log('🟢 Parent heard student-picked-up:', data);
             setStudentStatus(prev => ({
                 ...prev,
@@ -490,6 +511,7 @@ const ParentDashboard = () => {
         });
 
         const unsubDroppedOff = on('student-dropped-off', (data) => {
+            if (!isMyChildEvent(data)) return;
             console.log('🚏 Parent heard student-dropped-off:', data);
             setStudentStatus(prev => ({
                 ...prev,
@@ -513,6 +535,7 @@ const ParentDashboard = () => {
         });
 
         const unsubConfirmed = on('dropoff-confirmed', (data) => {
+            if (!isMyChildEvent(data)) return;
             setStudentStatus(prev => ({
                 ...prev,
                 [data.student_id]: {
@@ -543,7 +566,7 @@ const ParentDashboard = () => {
             unsubDriverAssigned?.();
             unsubBusUpdated?.();
         };
-    }, [socket, on, fetchNotifications, fetchTripHistory, fetchChildren, fetchDriverInfo, activeView, showStopBanner]);
+    }, [socket, on, fetchNotifications, fetchTripHistory, fetchChildren, fetchDriverInfo, activeView, showStopBanner, selectedChild?.bus_id, children]);
 
     // ============================================================
     // Formatting helpers

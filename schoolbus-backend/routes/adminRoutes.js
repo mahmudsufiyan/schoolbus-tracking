@@ -29,6 +29,7 @@ router.get('/parent-registrations', verifyToken, checkRole(['admin']), async (re
 
 // =============================================
 // GET ALL PARENT REGISTRATIONS (with filters)
+// 🆕 Now returns `children: []` array
 // =============================================
 router.get('/parent-registrations/all', verifyToken, checkRole(['admin']), async (req, res) => {
     const { status, search } = req.query;
@@ -41,10 +42,23 @@ router.get('/parent-registrations/all', verifyToken, checkRole(['admin']), async
                 u.email as user_email,
                 u.phone as user_phone,
                 u.is_approved,
-                adm.full_name as approved_by_name
+                adm.full_name as approved_by_name,
+                COALESCE(
+                    json_agg(
+                        json_build_object(
+                            'id', c.id,
+                            'full_name', c.full_name,
+                            'grade', c.grade,
+                            'school_name', c.school_name,
+                            'student_id_number', c.student_id_number
+                        ) ORDER BY c.id
+                    ) FILTER (WHERE c.id IS NOT NULL),
+                    '[]'::json
+                ) AS children
             FROM parent_registrations pr
             LEFT JOIN users u ON pr.user_id = u.id
             LEFT JOIN users adm ON pr.approved_by = adm.id
+            LEFT JOIN registration_children c ON c.registration_id = pr.id
             WHERE 1=1
         `;
         const params = [];
@@ -59,13 +73,13 @@ router.get('/parent-registrations/all', verifyToken, checkRole(['admin']), async
         if (search) {
             query += ` AND (pr.full_name ILIKE $${paramIndex} 
                           OR pr.email ILIKE $${paramIndex}
-                          OR pr.student_name ILIKE $${paramIndex}
-                          OR pr.student_id_number ILIKE $${paramIndex})`;
+                          OR c.full_name ILIKE $${paramIndex}
+                          OR c.student_id_number ILIKE $${paramIndex})`;
             params.push(`%${search}%`);
             paramIndex++;
         }
 
-        query += ` ORDER BY pr.created_at DESC`;
+        query += ` GROUP BY pr.id, u.id, adm.id ORDER BY pr.created_at DESC`;
 
         const result = await pool.query(query, params);
         res.json(result.rows);
@@ -116,8 +130,7 @@ router.get('/parent-registrations/:id', verifyToken, checkRole(['admin']), async
 
 // =============================================
 // APPROVE PARENT REGISTRATION
-// Links to an existing unlinked student if one matches,
-// otherwise creates a new one. Never duplicates.
+// 🆕 Loops through ALL children in registration_children
 // =============================================
 router.put('/parent-registrations/:id/approve', verifyToken, checkRole(['admin']), async (req, res) => {
     const { id } = req.params;
@@ -173,145 +186,122 @@ router.put('/parent-registrations/:id/approve', verifyToken, checkRole(['admin']
         );
 
         // ============================================================
-        // 3. Link to an existing unlinked student OR create a new one
+        // 3. Fetch ALL children from registration_children
         // ============================================================
-        if (registration.student_name && String(registration.student_name).trim()) {
-            const studentName   = String(registration.student_name).trim();
-            const studentGrade  = registration.student_grade  ? String(registration.student_grade).trim()  : null;
-            const studentSchool = registration.student_school ? String(registration.student_school).trim() : null;
-            const studentIdNum  = registration.student_id_number ? String(registration.student_id_number).trim() : null;
+        let children = [];
+        const childrenRes = await client.query(
+            `SELECT * FROM registration_children WHERE registration_id = $1 ORDER BY id`,
+            [id]
+        );
+        
+        if (childrenRes.rows.length > 0) {
+            children = childrenRes.rows;
+        } else if (registration.student_name && String(registration.student_name).trim()) {
+            // Fallback to legacy single-child columns if no rows exist in registration_children
+            children = [{
+                full_name: registration.student_name,
+                grade: registration.student_grade,
+                school_name: registration.student_school,
+                student_id_number: registration.student_id_number
+            }];
+        }
 
-            // ---- A. Was this parent already linked to this student? ----
+        // ============================================================
+        // 4. Loop through ALL children and create/link them
+        // ============================================================
+        for (const child of children) {
+            const studentName   = String(child.full_name).trim();
+            if (!studentName) continue;
+
+            const studentGrade  = child.grade  ? String(child.grade).trim()  : null;
+            const studentSchool = child.school_name ? String(child.school_name).trim() : null;
+            const studentIdNum  = child.student_id_number ? String(child.student_id_number).trim() : null;
+
+            // A. Already linked?
             const alreadyLinked = await client.query(
-                `SELECT id FROM students
-                 WHERE parent_id = $1 AND LOWER(full_name) = LOWER($2)
-                 LIMIT 1`,
+                `SELECT id FROM students WHERE parent_id = $1 AND LOWER(full_name) = LOWER($2) LIMIT 1`,
                 [registration.user_id, studentName]
             );
 
             if (alreadyLinked.rows.length > 0) {
-                console.log(`ℹ️ Student "${studentName}" already linked to parent ${registration.user_id} — skipping`);
-            } else {
-                // ---- B. Look for an existing UNLINKED student to adopt ----
-                let existing = { rows: [] };
+                console.log(`ℹ️ Child "${studentName}" already linked to parent ${registration.user_id} — skipping`);
+                continue;
+            }
 
-                if (studentIdNum) {
-                    // Priority 1: exact student_id_number match (and unlinked)
+            // B. Look for existing UNLINKED student to adopt
+            let existing = { rows: [] };
+
+            if (studentIdNum) {
+                existing = await client.query(
+                    `SELECT id, full_name FROM students WHERE student_id_number = $1 AND parent_id IS NULL LIMIT 1`,
+                    [studentIdNum]
+                );
+            }
+
+            if (existing.rows.length === 0) {
+                if (studentSchool) {
                     existing = await client.query(
-                        `SELECT id, full_name FROM students
-                         WHERE student_id_number = $1
-                           AND parent_id IS NULL
-                         LIMIT 1`,
-                        [studentIdNum]
+                        `SELECT id, full_name FROM students WHERE LOWER(full_name) = LOWER($1) AND LOWER(COALESCE(school_name, '')) = LOWER($2) AND parent_id IS NULL LIMIT 1`,
+                        [studentName, studentSchool]
                     );
-                    if (existing.rows.length > 0) {
-                        console.log(`🔗 Found existing unlinked student by student_id_number "${studentIdNum}" → linking`);
-                    }
-                }
-
-                if (existing.rows.length === 0) {
-                    // Priority 2: name match (+ school if provided)
-                    if (studentSchool) {
-                        existing = await client.query(
-                            `SELECT id, full_name FROM students
-                             WHERE LOWER(full_name) = LOWER($1)
-                               AND LOWER(COALESCE(school_name, '')) = LOWER($2)
-                               AND parent_id IS NULL
-                             LIMIT 1`,
-                            [studentName, studentSchool]
-                        );
-                    } else {
-                        existing = await client.query(
-                            `SELECT id, full_name FROM students
-                             WHERE LOWER(full_name) = LOWER($1)
-                               AND parent_id IS NULL
-                             LIMIT 1`,
-                            [studentName]
-                        );
-                    }
-                    if (existing.rows.length > 0) {
-                        console.log(`🔗 Found existing unlinked student by name "${studentName}" → linking`);
-                    }
-                }
-
-                if (existing.rows.length > 0) {
-                    // ---- C. LINK existing student to this parent ----
-                    const targetId = existing.rows[0].id;
-
-                    await client.query(
-                        `UPDATE students
-                         SET parent_id        = $1,
-                             grade            = COALESCE(grade, $2),
-                             school_name      = COALESCE(school_name, $3),
-                             student_id_number = COALESCE(student_id_number, $4),
-                             is_active        = true,
-                             updated_at       = NOW()
-                         WHERE id = $5`,
-                        [
-                            registration.user_id,
-                            studentGrade,
-                            studentSchool,
-                            studentIdNum,
-                            targetId,
-                        ]
-                    );
-
-                    console.log(`✅ Linked existing student ${targetId} ("${existing.rows[0].full_name}") to parent ${registration.user_id}`);
                 } else {
-                    // ---- D. No existing student → create new one (dup-safe ID) ----
-                    let sid = studentIdNum;
-                    if (sid) {
-                        const taken = await client.query(
-                            `SELECT id FROM students WHERE student_id_number = $1 LIMIT 1`,
-                            [sid]
-                        );
-                        if (taken.rows.length > 0) {
-                            console.log(`⚠️ student_id_number "${sid}" already taken — finding a free variant`);
-                            let i = 2;
-                            let candidate = `${sid}-${i}`;
-                            while (i < 22) {
-                                const check = await client.query(
-                                    `SELECT 1 FROM students WHERE student_id_number = $1 LIMIT 1`,
-                                    [candidate]
-                                );
-                                if (check.rows.length === 0) break;
-                                i++;
-                                candidate = `${sid}-${i}`;
-                            }
-                            sid = candidate;
-                            console.log(`   Using "${sid}" instead`);
-                        }
-                    }
-
-                    const totpSecret = 'dummy_secret_' + Date.now() + '_' +
-                        Math.random().toString(36).slice(2, 10);
-
-                    await client.query(
-                        `INSERT INTO students
-                            (full_name, grade, school_name, student_id_number,
-                             parent_id, is_active, totp_secret)
-                         VALUES ($1, $2, $3, $4, $5, true, $6)`,
-                        [
-                            studentName,
-                            studentGrade,
-                            studentSchool,
-                            sid,
-                            registration.user_id,
-                            totpSecret,
-                        ]
+                    existing = await client.query(
+                        `SELECT id, full_name FROM students WHERE LOWER(full_name) = LOWER($1) AND parent_id IS NULL LIMIT 1`,
+                        [studentName]
                     );
-                    console.log(`✅ Created new student for parent ${registration.user_id}: ${studentName}${sid ? ` (ID: ${sid})` : ''}`);
                 }
+            }
+
+            if (existing.rows.length > 0) {
+                // C. LINK existing
+                const targetId = existing.rows[0].id;
+                await client.query(
+                    `UPDATE students
+                     SET parent_id        = $1,
+                         grade            = COALESCE(grade, $2),
+                         school_name      = COALESCE(school_name, $3),
+                         student_id_number = COALESCE(student_id_number, $4),
+                         is_active        = true,
+                         updated_at       = NOW()
+                     WHERE id = $5`,
+                    [registration.user_id, studentGrade, studentSchool, studentIdNum, targetId]
+                );
+                console.log(`✅ Linked existing student ${targetId} ("${studentName}")`);
+            } else {
+                // D. CREATE new (handle duplicate student_id_number)
+                let sid = studentIdNum;
+                if (sid) {
+                    const taken = await client.query(`SELECT id FROM students WHERE student_id_number = $1 LIMIT 1`, [sid]);
+                    if (taken.rows.length > 0) {
+                        let i = 2;
+                        let candidate = `${sid}-${i}`;
+                        while (i < 22) {
+                            const check = await client.query(`SELECT 1 FROM students WHERE student_id_number = $1 LIMIT 1`, [candidate]);
+                            if (check.rows.length === 0) break;
+                            i++;
+                            candidate = `${sid}-${i}`;
+                        }
+                        sid = candidate;
+                    }
+                }
+
+                const totpSecret = 'dummy_secret_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+
+                await client.query(
+                    `INSERT INTO students (full_name, grade, school_name, student_id_number, parent_id, is_active, totp_secret)
+                     VALUES ($1, $2, $3, $4, $5, true, $6)`,
+                    [studentName, studentGrade, studentSchool, sid, registration.user_id, totpSecret]
+                );
+                console.log(`✅ Created new student for parent ${registration.user_id}: ${studentName}`);
             }
         }
 
         await client.query('COMMIT');
 
-        // 4. Notify the parent (best-effort — outside transaction)
+        // 5. Notify (best-effort)
         try {
             await pool.query(
-                `INSERT INTO notifications (parent_id, type, title, message)
-                 VALUES ($1, $2, $3, $4)`,
+                `INSERT INTO notifications (parent_id, type, title, message) VALUES ($1, $2, $3, $4)`,
                 [
                     registration.user_id,
                     'success',
@@ -323,22 +313,12 @@ router.put('/parent-registrations/:id/approve', verifyToken, checkRole(['admin']
             console.error('⚠️ Notification insert failed (approval still succeeded):', notifErr.message);
         }
 
-        console.log(`✅ Registration ${id} approved`);
-        res.json({
-            success: true,
-            message: 'Parent registration approved'
-        });
+        res.json({ success: true, message: 'Parent registration approved' });
 
     } catch (error) {
         try { await client.query('ROLLBACK'); } catch (_) {}
         console.error('❌ Error approving parent registration:', error);
-        console.error('   Message:', error.message);
-        console.error('   Detail:', error.detail);
-        res.status(500).json({
-            message: 'Server error',
-            details: error.message,
-            detail: error.detail,
-        });
+        res.status(500).json({ message: 'Server error', details: error.message });
     } finally {
         client.release();
     }
@@ -481,54 +461,35 @@ router.get('/users', verifyToken, checkRole(['admin']), async (req, res) => {
 
 // =============================================
 // GET ALL USERS WITH FULL DETAILS
-// Prefers students row; falls back to parent_registrations
+// 🆕 Now returns `children: []` array
 // =============================================
 router.get('/users/all', verifyToken, checkRole(['admin']), async (req, res) => {
     try {
         const result = await pool.query(
             `SELECT 
-                u.id,
-                u.full_name,
-                u.email,
-                u.phone,
-                u.role,
-                u.profile_image,
-                u.is_approved,
-                u.is_active,
-                u.created_at,
-                u.address,
-                u.date_of_birth,
-                u.gender,
-                u.occupation,
-                u.emergency_contact,
-                u.relationship_to_student,
-                u.badge_number,
-                u.station,
-                u.license_number,
-                u.experience,
-
-                -- Student info: prefer students; fall back to parent_registrations
-                COALESCE(s.full_name,         pr.student_name)         AS student_name,
-                COALESCE(s.grade,             pr.student_grade)        AS student_grade,
-                COALESCE(s.school_name,       pr.student_school)       AS student_school,
-                COALESCE(s.student_id_number, pr.student_id_number)    AS student_id_number,
-
-                -- For Approve/Reject buttons
-                pr.id     AS registration_id,
-                pr.status AS registration_status
-
+                u.id, u.full_name, u.email, u.phone, u.role, u.profile_image,
+                u.is_approved, u.is_active, u.created_at, u.address, u.date_of_birth,
+                u.gender, u.occupation, u.emergency_contact, u.relationship_to_student,
+                u.badge_number, u.station, u.license_number, u.experience,
+                pr.id AS registration_id,
+                pr.status AS registration_status,
+                COALESCE(
+                    (SELECT json_agg(json_build_object(
+                        'id', s.id, 'full_name', s.full_name, 'grade', s.grade,
+                        'school_name', s.school_name, 'student_id_number', s.student_id_number,
+                        'bus_number', b.bus_number, 'stop_name', st.stop_name
+                    ) ORDER BY s.id)
+                     FROM students s
+                     LEFT JOIN buses b ON b.id = s.bus_id
+                     LEFT JOIN stops st ON st.id = s.stop_id
+                     WHERE s.parent_id = u.id AND s.is_active = true
+                    ), '[]'::json
+                ) AS children
              FROM users u
-             LEFT JOIN students s 
-                ON u.id = s.parent_id
              LEFT JOIN LATERAL (
-                SELECT id, student_name, student_grade, student_school,
-                       student_id_number, status
-                FROM parent_registrations
+                SELECT id, status FROM parent_registrations
                 WHERE user_id = u.id
-                ORDER BY 
-                    CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
-                    created_at DESC
-                LIMIT 1
+                ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 1
              ) pr ON true
              ORDER BY u.created_at DESC`
         );
@@ -540,47 +501,32 @@ router.get('/users/all', verifyToken, checkRole(['admin']), async (req, res) => 
 });
 
 // =============================================
-// GET PENDING USERS (with student fallback from parent_registrations)
+// GET PENDING USERS
+// 🆕 Now returns `children: []` array
 // =============================================
 router.get('/users/pending', verifyToken, checkRole(['admin']), async (req, res) => {
     try {
         const result = await pool.query(
             `SELECT 
-                u.id,
-                u.full_name,
-                u.email,
-                u.phone,
-                u.role,
-                u.created_at,
-                u.address,
-                u.date_of_birth,
-                u.gender,
-                u.occupation,
-                u.emergency_contact,
-                u.relationship_to_student,
-                u.badge_number,
-                u.station,
-
-                COALESCE(s.full_name,         pr.student_name)      AS student_name,
-                COALESCE(s.grade,             pr.student_grade)     AS student_grade,
-                COALESCE(s.school_name,       pr.student_school)    AS student_school,
-                COALESCE(s.student_id_number, pr.student_id_number) AS student_id_number,
-
-                pr.id     AS registration_id,
-                pr.status AS registration_status
-
+                u.id, u.full_name, u.email, u.phone, u.role, u.created_at,
+                u.address, u.date_of_birth, u.gender, u.occupation, 
+                u.emergency_contact, u.relationship_to_student, u.badge_number, u.station,
+                pr.id AS registration_id,
+                pr.status AS registration_status,
+                COALESCE(
+                    (SELECT json_agg(json_build_object(
+                        'id', c.id, 'full_name', c.full_name, 'grade', c.grade,
+                        'school_name', c.school_name, 'student_id_number', c.student_id_number
+                    ) ORDER BY c.id)
+                     FROM registration_children c
+                     WHERE c.registration_id = pr.id
+                    ), '[]'::json
+                ) AS children
              FROM users u
-             LEFT JOIN students s 
-                ON u.id = s.parent_id
              LEFT JOIN LATERAL (
-                SELECT id, student_name, student_grade, student_school,
-                       student_id_number, status
-                FROM parent_registrations
+                SELECT id, status FROM parent_registrations
                 WHERE user_id = u.id
-                ORDER BY 
-                    CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
-                    created_at DESC
-                LIMIT 1
+                ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 1
              ) pr ON true
              WHERE u.is_approved = false AND u.is_active = true
              ORDER BY u.created_at DESC`

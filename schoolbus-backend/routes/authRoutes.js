@@ -10,53 +10,27 @@ const router = express.Router();
 // =============================================
 router.post('/register', async (req, res) => {
     const {
-        full_name,
-        email,
-        password,
-        phone,
-        role,
-        address,
-        date_of_birth,
-        gender,
-        occupation,
-        emergency_contact,
-        relationship_to_student,
-        student_name,
-        student_grade,
-        student_school,
-        student_id_number, // 🆕 We need this!
-        badge_number,
-        station,
-        license_number,
-        experience,
-        profile_image
+        full_name, email, password, phone, role, address, date_of_birth, gender, occupation,
+        emergency_contact, relationship_to_student,
+        // Legacy single-child fields
+        student_name, student_grade, student_school, student_id_number,
+        // 🆕 Multi-child array
+        children = [],
+        badge_number, station, license_number, experience, profile_image
     } = req.body;
 
-    console.log('📝 [REGISTER] Request:', { full_name, email, role });
+    console.log('📝 [REGISTER] Request:', { full_name, email, role, childrenCount: children.length });
 
-    // ✅ Validate required fields
     if (!full_name || !email || !password || !phone) {
-        return res.status(400).json({
-            success: false,
-            message: 'Full name, email, password, and phone are required'
-        });
+        return res.status(400).json({ success: false, message: 'Full name, email, password, and phone are required' });
     }
 
     try {
-        // 🔍 Check if user exists
-        const existing = await pool.query(
-            'SELECT * FROM users WHERE email = $1',
-            [email]
-        );
-
+        const existing = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
         if (existing.rows.length > 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'User already exists'
-            });
+            return res.status(400).json({ success: false, message: 'User already exists' });
         }
 
-        // 🔐 Hash password
         const hashedPassword = await bcrypt.hash(password, 10);
 
         // ✅ ADMIN: Auto-approve, no parent registration
@@ -65,66 +39,71 @@ router.post('/register', async (req, res) => {
                 `INSERT INTO users (
                     full_name, email, password_hash, phone, role,
                     address, date_of_birth, gender, occupation,
-                    emergency_contact, relationship_to_student,
-                    profile_image,
-                    is_approved, is_active
+                    emergency_contact, relationship_to_student, profile_image, is_approved, is_active
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, true)
                 RETURNING id, full_name, email, phone, role, created_at, is_approved`,
                 [
                     full_name, email, hashedPassword, phone, role,
                     address || null, date_of_birth || null, gender || null,
                     occupation || null, emergency_contact || null,
-                    relationship_to_student || null,
-                    profile_image || null
+                    relationship_to_student || null, profile_image || null
                 ]
             );
-
             const user = result.rows[0];
-
-            const token = jwt.sign(
-                { id: user.id, email: user.email, role: user.role },
-                process.env.JWT_SECRET,
-                { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-            );
-
-            console.log('✅ [REGISTER] Admin created and approved:', user.id);
-
-            return res.status(201).json({
-                success: true,
-                token,
-                user,
-                message: '✅ Admin account created and approved successfully!'
-            });
+            const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
+            return res.status(201).json({ success: true, token, user, message: '✅ Admin account created and approved successfully!' });
         }
 
         // ============================================================
-                // ============================================================
-        // 🆕 PARENT REGISTRATION: STRICT VALIDATION
+        // 🆕 PARENT REGISTRATION: AUTO-LINK BY STUDENT DATA
         // ============================================================
         if (role === 'parent' || !role) {
-            if (!student_id_number) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Student ID number is required to register a parent account.'
+            const finalChildren = [...children];
+            if (student_id_number && finalChildren.length === 0) {
+                finalChildren.push({
+                    full_name: student_name || null,
+                    grade: student_grade || null,
+                    school_name: student_school || null,
+                    student_id_number: student_id_number
                 });
             }
 
-            // 1. Check if the student exists in the database
-            const studentCheck = await pool.query(
-                'SELECT id, full_name FROM students WHERE student_id_number = $1',
-                [student_id_number]
-            );
-
-            if (studentCheck.rows.length === 0) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Student ID not found. Please ask the school admin to register your child first.'
-                });
+            if (finalChildren.length === 0) {
+                return res.status(400).json({ success: false, message: 'At least one child (Student ID) is required.' });
             }
 
-            const studentId = studentCheck.rows[0].id;
+            // 2. Validate/Match students by Name, Grade, School, and ID
+            const childIdsToLink = [];
+            for (const child of finalChildren) {
+                if (!child.student_id_number) {
+                    return res.status(400).json({ success: false, message: 'Student ID number is missing.' });
+                }
+                
+                const studentCheck = await pool.query(
+                    `SELECT id FROM students 
+                     WHERE student_id_number = $1 
+                        OR (LOWER(full_name) = LOWER($2) AND LOWER(school_name) = LOWER($3) AND grade = $4)`,
+                    [child.student_id_number, child.full_name || '', child.school_name || '', child.grade || '']
+                );
 
-            // 2. Create the Parent (Auto-approved so they can log in immediately)
+                let studentId;
+
+                if (studentCheck.rows.length > 0) {
+                    studentId = studentCheck.rows[0].id;
+                    console.log(`🔗 Matched existing student: ${child.full_name} (ID: ${child.student_id_number})`);
+                } else {
+                    const newStudent = await pool.query(
+                        `INSERT INTO students (full_name, grade, school_name, student_id_number, is_active) 
+                         VALUES ($1, $2, $3, $4, true) RETURNING id`,
+                        [child.full_name || 'Unknown', child.grade || null, child.school_name || null, child.student_id_number]
+                    );
+                    studentId = newStudent.rows[0].id;
+                    console.log(`🆕 Auto-created student: ${child.full_name} (ID: ${child.student_id_number})`);
+                }
+                childIdsToLink.push(studentId);
+            }
+
+            // 3. Create Parent User
             const result = await pool.query(
                 `INSERT INTO users (
                     full_name, email, password_hash, phone, role, 
@@ -140,45 +119,46 @@ router.post('/register', async (req, res) => {
                     relationship_to_student || null, profile_image || null
                 ]
             );
-
             const user = result.rows[0];
 
-            // 3. 🆕 INSERT INTO parent_registrations
-            // This is what makes the student data show up in the Admin Dashboard!
-            await pool.query(
+            // 4. Create Parent Registration
+            const regResult = await pool.query(
                 `INSERT INTO parent_registrations (
                     user_id, full_name, email, phone, address, 
                     date_of_birth, gender, occupation, emergency_contact, relationship_to_student,
-                    student_name, student_grade, student_school, student_id_number, 
                     status, approved_by, approved_at
-                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'approved', 1, NOW())`,
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'approved', 1, NOW())
+                 RETURNING id`,
                 [
                     user.id, full_name, email, phone, address || null,
                     date_of_birth || null, gender || null, occupation || null,
-                    emergency_contact || null, relationship_to_student || null,
-                    student_name || null, student_grade || null, student_school || null, student_id_number
+                    emergency_contact || null, relationship_to_student || null
                 ]
             );
+            const registrationId = regResult.rows[0].id;
 
-            // 4. Link the parent to the student
-            await pool.query(
-                'UPDATE students SET parent_id = $1 WHERE id = $2',
-                [user.id, studentId]
-            );
+            // 5. Insert ALL children into registration_children
+            for (const child of finalChildren) {
+                await pool.query(
+                    `INSERT INTO registration_children (registration_id, full_name, grade, school_name, student_id_number)
+                     VALUES ($1, $2, $3, $4, $5)`,
+                    [registrationId, child.full_name || null, child.grade || null, child.school_name || null, child.student_id_number]
+                );
+            }
 
-            const token = jwt.sign(
-                { id: user.id, email: user.email, role: user.role },
-                process.env.JWT_SECRET,
-                { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-            );
+            // 6. Link the parent to ALL students automatically
+            for (const studentId of childIdsToLink) {
+                await pool.query('UPDATE students SET parent_id = $1 WHERE id = $2', [user.id, studentId]);
+            }
 
-            console.log(`✅ [REGISTER] Parent auto-approved, linked to student ${studentId}, and saved to parent_registrations`);
+            const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
+            console.log(`✅ [REGISTER] Parent auto-approved, linked to ${childIdsToLink.length} student(s).`);
 
             return res.status(201).json({
                 success: true,
                 token,
                 user,
-                message: '✅ Registration successful! You are now linked to your child.'
+                message: `✅ Registration successful! You are now linked to ${childIdsToLink.length} student(s).`
             });
         }
 
@@ -190,8 +170,7 @@ router.post('/register', async (req, res) => {
                 full_name, email, password_hash, phone, role, 
                 address, date_of_birth, gender, occupation, 
                 emergency_contact, relationship_to_student,
-                profile_image, badge_number, station, license_number, experience,
-                is_approved
+                profile_image, badge_number, station, license_number, experience, is_approved
              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, false)
              RETURNING id, full_name, email, phone, role, created_at`,
             [
@@ -199,35 +178,24 @@ router.post('/register', async (req, res) => {
                 address || null, date_of_birth || null, gender || null,
                 occupation || null, emergency_contact || null,
                 relationship_to_student || null, profile_image || null,
-                badge_number || null, station || null,
-                license_number || null, experience || null
+                badge_number || null, station || null, license_number || null, experience || null
             ]
         );
-
         const user = result.rows[0];
-
-        console.log('✅ [REGISTER] User created (pending approval):', user.id);
-
         res.status(201).json({
             success: true,
             message: 'Registration successful! Your account is pending admin approval.',
             pending: true,
-            user: {
-                id: user.id,
-                full_name: user.full_name,
-                email: user.email,
-                role: user.role
-            }
+            user: { id: user.id, full_name: user.full_name, email: user.email, role: user.role }
         });
 
     } catch (error) {
         console.error('❌ [REGISTER] Error:', error.message);
-        res.status(500).json({
-            success: false,
-            message: 'Server error. Please try again.'
-        });
+        res.status(500).json({ success: false, message: 'Server error. Please try again.' });
     }
 });
+
+// ... (Keep your existing LOGIN route as it is) ...
 
 // =============================================
 // LOGIN - Admin bypasses approval check

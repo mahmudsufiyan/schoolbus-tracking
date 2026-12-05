@@ -602,7 +602,26 @@ const AdminDashboard = () => {
         setFormError('');
         setShowStudentModal(true);
     };
+          // 🆕 Auto-fill Parent ID when email is typed
+    const handleParentEmailChange = (e) => {
+        const email = e.target.value;
+        setFormData(prev => ({ ...prev, parent_email: email }));
 
+        // Look through the users list to find a parent with this email
+        if (email) {
+            const foundParent = users.find(
+                u => u.role === 'parent' && u.email.toLowerCase() === email.toLowerCase()
+            );
+            
+            if (foundParent) {
+                // Automatically update the Parent ID box
+                setFormData(prev => ({ ...prev, parent_id: foundParent.id }));
+            }
+        } else {
+            // If they delete the email, clear the ID
+            setFormData(prev => ({ ...prev, parent_id: '' }));
+        }
+    };
     const handleDeleteStudent = async (id) => {
         if (!window.confirm('Delete this student?')) return;
         try {
@@ -1195,7 +1214,7 @@ const AdminDashboard = () => {
         );
     };
 
-    const renderApprovals = () => {
+        const renderApprovals = () => {
         const filteredUsers = pendingUsers.filter(u => {
             if (filterStatus === 'all') return true;
             return u.role === filterStatus;
@@ -1308,13 +1327,18 @@ const AdminDashboard = () => {
                                                     <Clock size={12} /> Registered: {new Date(userItem.created_at).toLocaleDateString()}
                                                 </span>
                                             </div>
-                                            {userItem.role === 'parent' && userItem.student_name && (
-                                                <div className="mt-2 text-xs text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-2 inline-flex items-center gap-2">
-                                                    <GraduationCap size={12} />
-                                                    <span><strong>{userItem.student_name}</strong>
-                                                        {userItem.student_grade ? ` • Grade ${userItem.student_grade}` : ''}
-                                                        {userItem.student_school ? ` • ${userItem.student_school}` : ''}
-                                                    </span>
+                                            
+                                            {/* 🆕 Loop through multiple children */}
+                                            {userItem.role === 'parent' && userItem.children && userItem.children.length > 0 && (
+                                                <div className="mt-2 text-xs text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-2 space-y-1">
+                                                    <p className="font-semibold mb-1 flex items-center gap-1"><GraduationCap size={12} /> Children ({userItem.children.length})</p>
+                                                    {userItem.children.map((child, i) => (
+                                                        <div key={i} className="ml-4">
+                                                            • <strong>{child.full_name}</strong>
+                                                            {child.grade ? ` • Grade ${child.grade}` : ''}
+                                                            {child.school_name ? ` • ${child.school_name}` : ''}
+                                                        </div>
+                                                    ))}
                                                 </div>
                                             )}
                                         </div>
@@ -1370,7 +1394,6 @@ const AdminDashboard = () => {
                     )}
                 </AnimatePresence>
 
-                {/* 🆕 Mounted user detail modal */}
                 <AnimatePresence>
                     {showUserDetailModal && renderUserDetailModal()}
                 </AnimatePresence>
@@ -1378,7 +1401,7 @@ const AdminDashboard = () => {
         );
     };
 
-    const renderUsers = () => {
+        const renderUsers = () => {
         const filteredUsers = users.filter(u => {
             if (!showInactiveUsers && u.is_active === false) return false;
 
@@ -1485,11 +1508,15 @@ const AdminDashboard = () => {
                                     </div>
                                 </div>
 
-                                {userItem.role === 'parent' && (
-                                    <div className="mt-3 text-xs bg-blue-50 dark:bg-blue-900/20 rounded-lg p-2">
-                                        <p><span className="text-gray-500">Relationship:</span> {userItem.relationship_to_student || 'N/A'}</p>
-                                        <p><span className="text-gray-500">Student:</span> {userItem.student_name || 'N/A'}</p>
-                                        <p><span className="text-gray-500">School:</span> {userItem.student_school || 'N/A'}</p>
+                                {/* 🆕 Map over multiple children */}
+                                {userItem.role === 'parent' && userItem.children && userItem.children.length > 0 && (
+                                    <div className="mt-3 text-xs bg-blue-50 dark:bg-blue-900/20 rounded-lg p-2 space-y-1">
+                                        <p className="font-semibold text-gray-600 dark:text-gray-400">Children ({userItem.children.length}):</p>
+                                        {userItem.children.map((child, i) => (
+                                            <p key={i} className="ml-2 text-gray-700 dark:text-gray-300">
+                                                • {child.full_name} {child.grade ? `(Gr: ${child.grade})` : ''}
+                                            </p>
+                                        ))}
                                     </div>
                                 )}
                                 {userItem.role === 'police' && (
@@ -1509,7 +1536,6 @@ const AdminDashboard = () => {
                     )}
                 </div>
 
-                {/* 🆕 Mounted user detail modal */}
                 <AnimatePresence>
                     {showUserDetailModal && renderUserDetailModal()}
                 </AnimatePresence>
@@ -1517,7 +1543,7 @@ const AdminDashboard = () => {
         );
     };
 
-    const DetailItem = ({ label, value }) => (
+       const DetailItem = ({ label, value }) => (
         <div className="bg-gray-50 dark:bg-slate-700/50 rounded-xl p-2">
             <p className="text-xs text-gray-500 dark:text-gray-400">{label}</p>
             <p className="text-sm font-medium text-gray-800 dark:text-white break-all">{value || '—'}</p>
@@ -1538,6 +1564,9 @@ const AdminDashboard = () => {
         };
 
         const dobValue = u.date_of_birth || registration?.date_of_birth || u.pending_date_of_birth;
+
+        // 🆕 Safely gather all children (from user object or registration)
+        const children = u.children?.length > 0 ? u.children : (registration?.children || []);
 
         const handleClose = () => {
             setShowUserDetailModal(false);
@@ -1570,11 +1599,7 @@ const AdminDashboard = () => {
                         <div className="flex justify-center">
                             <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-blue-500 bg-gradient-to-r from-blue-500 to-indigo-500 flex items-center justify-center">
                                 {u.profile_image ? (
-                                    <img
-                                        src={u.profile_image}
-                                        alt={u.full_name || 'User'}
-                                        className="w-full h-full object-cover"
-                                    />
+                                    <img src={u.profile_image} alt={u.full_name || 'User'} className="w-full h-full object-cover" />
                                 ) : (
                                     <span className="text-white text-3xl font-bold">
                                         {u.full_name?.charAt(0) || 'U'}
@@ -1612,13 +1637,42 @@ const AdminDashboard = () => {
                                     <DetailItem label="Occupation" value={getVal('occupation')} />
                                     <DetailItem label="Emergency Contact" value={getVal('emergency_contact')} />
                                     <DetailItem label="Address" value={getVal('address')} />
+                                </div>
 
-                                    <div className="col-span-full border-t border-gray-100 dark:border-slate-700/50 my-1" />
+                                <div className="col-span-full border-t border-gray-100 dark:border-slate-700/50 my-3" />
 
-                                    <DetailItem label="Student Name" value={getVal('student_name')} />
-                                    <DetailItem label="Student Grade" value={getVal('student_grade')} />
-                                    <DetailItem label="Student School" value={getVal('student_school')} />
-                                    <DetailItem label="Student ID" value={getVal('student_id_number')} />
+                                {/* 🆕 Loop through all children */}
+                                <div className="mt-2">
+                                    <h5 className="text-sm font-semibold text-gray-600 dark:text-gray-300 mb-2">
+                                        Children ({children.length})
+                                    </h5>
+                                    {children.length === 0 ? (
+                                        <p className="text-sm text-gray-400 bg-gray-50 dark:bg-slate-700/40 rounded-xl p-3">
+                                            No children registered.
+                                        </p>
+                                    ) : (
+                                        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                                            {children.map((child, i) => (
+                                                <div key={child.id ?? i} className="bg-blue-50 dark:bg-blue-900/20 rounded-xl p-3">
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs flex items-center justify-center font-bold">
+                                                            {i + 1}
+                                                        </span>
+                                                        <p className="font-semibold text-gray-800 dark:text-white">
+                                                            {child.full_name || 'Unnamed child'}
+                                                        </p>
+                                                    </div>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                        <DetailItem label="Grade" value={child.grade || '--'} />
+                                                        <DetailItem label="School" value={child.school_name || '--'} />
+                                                        <DetailItem label="Student ID" value={child.student_id_number || '--'} />
+                                                        {child.bus_number && <DetailItem label="Bus" value={child.bus_number} />}
+                                                        {child.stop_name && <DetailItem label="Stop" value={child.stop_name} />}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         )}
@@ -1653,13 +1707,7 @@ const AdminDashboard = () => {
                             <div className="border-t border-gray-200 dark:border-slate-700 pt-3">
                                 <DetailItem
                                     label="Profile Image"
-                                    value={
-                                        <img
-                                            src={u.profile_image}
-                                            alt="Profile"
-                                            className="max-h-48 rounded-lg border"
-                                        />
-                                    }
+                                    value={<img src={u.profile_image} alt="Profile" className="max-h-48 rounded-lg border" />}
                                 />
                             </div>
                         )}
@@ -1676,7 +1724,7 @@ const AdminDashboard = () => {
                 </motion.div>
             </div>
         );
-    };
+    };                           
 
     const renderStudents = () => {
         const filteredStudents = students.filter(s => {
@@ -1799,7 +1847,7 @@ const AdminDashboard = () => {
         );
     };
 
-    const renderStudentModal = () => (
+           const renderStudentModal = () => (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
             <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
                 className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 m-4">
@@ -1818,6 +1866,7 @@ const AdminDashboard = () => {
                             onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
                             className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
                     </div>
+                    
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Grade</label>
@@ -1832,21 +1881,34 @@ const AdminDashboard = () => {
                                 className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
                         </div>
                     </div>
+
                     <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Student ID * (Required for Parent link)</label>
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Student ID *</label>
                             <input type="text" required value={formData.student_id_number || ''}
                                 onChange={(e) => setFormData({ ...formData, student_id_number: e.target.value })}
                                 className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
                         </div>
+                        
+                        {/* 🆕 Parent ID & Email Inputs */}
                         <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Parent ID</label>
-                            <input type="text" value={formData.parent_id || ''}
-                                onChange={(e) => setFormData({ ...formData, parent_id: e.target.value })}
-                                placeholder="User ID of parent"
-                                className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
+                            <input type="email" value={formData.parent_email || ''}
+    onChange={handleParentEmailChange} // 👈 Changed this line!
+    placeholder="parent@example.com"
+    className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
                         </div>
                     </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Parent Email (Auto-Link)</label>
+                        <input type="email" value={formData.parent_email || ''}
+                            onChange={(e) => setFormData({ ...formData, parent_email: e.target.value })}
+                            placeholder="parent@example.com"
+                            className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
+                        <p className="text-xs text-gray-400 mt-1">Typing an email here will automatically find and link the parent ID.</p>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Bus</label>
@@ -1859,16 +1921,13 @@ const AdminDashboard = () => {
                                 ))}
                             </select>
                         </div>
+                        
                         <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Stop</label>
-                            <select value={formData.stop_id || ''}
-                                onChange={(e) => setFormData({ ...formData, stop_id: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white">
-                                <option value="">Select Stop</option>
-                                {stops.map(s => (
-                                    <option key={s.id} value={s.id}>{s.stop_name} (Bus: {s.bus_number || 'N/A'})</option>
-                                ))}
-                            </select>
+                            <input type="text" value={formData.stop_name || ''}
+                                onChange={(e) => setFormData({ ...formData, stop_name: e.target.value })}
+                                placeholder="Enter stop name"
+                                className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
                         </div>
                     </div>
                     {formError && <p className="text-red-500 text-sm">{formError}</p>}

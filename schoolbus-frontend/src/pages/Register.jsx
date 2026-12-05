@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import {
     Bus, User, Mail, Phone, Lock, Eye, EyeOff, ArrowRight,
     Home, Calendar, Users, Briefcase, PhoneCall, UserCheck,
-    GraduationCap, School, BookOpen, Upload, Shield, BadgeCheck
+    GraduationCap, School, BookOpen, Upload, Shield, BadgeCheck, Plus, Trash2
 } from 'lucide-react';
 
 const Register = () => {
@@ -15,20 +15,21 @@ const Register = () => {
         phone: '',
         password: '',
         confirmPassword: '',
-        role: 'parent', // parent, police (driver removed)
+        role: 'parent', // parent, police
         address: '',
         date_of_birth: '',
         gender: '',
         occupation: '',
         emergency_contact: '',
         relationship_to_student: '',
-        student_name: '',
-        student_grade: '',
-        student_school: '',
-        student_id_number: '',
         badge_number: '',
         station: '',
     });
+
+    // 🆕 Children State (Starts with 1 empty child)
+    const [children, setChildren] = useState([
+        { full_name: '', grade: '', school_name: '', student_id_number: '' }
+    ]);
 
     const [profileImage, setProfileImage] = useState(null);
     const [imagePreview, setImagePreview] = useState(null);
@@ -83,6 +84,23 @@ const Register = () => {
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
         setError('');
+    };
+
+    // 🆕 Child Handlers
+    const handleChildChange = (index, field, value) => {
+        const updatedChildren = [...children];
+        updatedChildren[index][field] = value;
+        setChildren(updatedChildren);
+        setError('');
+    };
+
+    const addChild = () => {
+        setChildren([...children, { full_name: '', grade: '', school_name: '', student_id_number: '' }]);
+    };
+
+    const removeChild = (index) => {
+        if (children.length === 1) return; // Must have at least one
+        setChildren(children.filter((_, i) => i !== index));
     };
 
     const handleImageChange = async (e) => {
@@ -152,19 +170,23 @@ const Register = () => {
         return true;
     };
 
-    // Step 2 validation – only for parents (student info)
+    // Step 2 validation – 🆕 Now validates the children array
     const validateStep2 = () => {
         if (formData.role === 'parent') {
-            if (!formData.student_name) {
-                setError('Student name is required');
+            // Check if any child has a student ID
+            const validChildren = children.filter(c => c.student_id_number.trim() !== '');
+            if (validChildren.length === 0) {
+                setError('Please provide a Student ID for at least one child.');
                 return false;
             }
-            if (!formData.student_grade) {
-                setError('Student grade is required');
-                return false;
-            }
-            if (!formData.student_school) {
-                setError('Student school is required');
+
+            // Check if any child row is partially filled but missing required data
+            const hasIncompleteChild = children.some(c => 
+                (c.full_name.trim() !== '' || c.student_id_number.trim() !== '') && 
+                (c.full_name.trim() === '' || c.student_id_number.trim() === '')
+            );
+            if (hasIncompleteChild) {
+                setError('Please fill out both Child Name and Student ID for every child you added.');
                 return false;
             }
         }
@@ -201,36 +223,28 @@ const Register = () => {
                 imageBase64 = await compressImage(profileImage);
             }
 
+            // 🆕 Separate children from parent formData
+            const validChildren = children.filter(c => c.student_id_number.trim() !== '');
+
             const payload = {
                 ...formData,
                 profile_image: imageBase64,
+                children: validChildren // 🆕 Send the children array
             };
 
             const result = await register(payload);
 
             if (result.success) {
                 setSuccess('✅ Registration successful! Your account is pending admin approval.');
+                
                 // Reset form
                 setFormData({
-                    full_name: '',
-                    email: '',
-                    phone: '',
-                    password: '',
-                    confirmPassword: '',
-                    role: 'parent',
-                    address: '',
-                    date_of_birth: '',
-                    gender: '',
-                    occupation: '',
-                    emergency_contact: '',
-                    relationship_to_student: '',
-                    student_name: '',
-                    student_grade: '',
-                    student_school: '',
-                    student_id_number: '',
-                    badge_number: '',
-                    station: '',
+                    full_name: '', email: '', phone: '', password: '', confirmPassword: '',
+                    role: 'parent', address: '', date_of_birth: '', gender: '',
+                    occupation: '', emergency_contact: '', relationship_to_student: '',
+                    badge_number: '', station: '',
                 });
+                setChildren([{ full_name: '', grade: '', school_name: '', student_id_number: '' }]);
                 setImagePreview(null);
                 setProfileImage(null);
                 setCurrentStep(1);
@@ -254,7 +268,7 @@ const Register = () => {
 
     const getStep2Title = () => {
         switch (formData.role) {
-            case 'parent': return 'Student Information';
+            case 'parent': return 'Children Information';
             case 'police': return 'Police Verification';
             default: return 'Additional Information';
         }
@@ -322,22 +336,16 @@ const Register = () => {
 
                     {/* Error / Success Messages */}
                     {error && (
-                        <motion.div
-                            initial={{ opacity: 0, y: -10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl mb-4 flex items-center gap-2"
-                        >
+                        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
+                            className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl mb-4 flex items-center gap-2">
                             <span className="text-lg">❌</span>
                             {error}
                         </motion.div>
                     )}
 
                     {success && (
-                        <motion.div
-                            initial={{ opacity: 0, y: -10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-xl mb-4 flex items-center gap-2"
-                        >
+                        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
+                            className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-xl mb-4 flex items-center gap-2">
                             <span className="text-lg">✅</span>
                             {success}
                             <p className="text-sm ml-auto text-green-600">Redirecting to login...</p>
@@ -349,40 +357,24 @@ const Register = () => {
                         {/* STEP 1: Personal Information */}
                         {/* ========================================== */}
                         {currentStep === 1 && (
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                className="space-y-4"
-                            >
+                            <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-4">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-1.5">Full Name *</label>
                                         <div className="relative">
                                             <User size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                            <input
-                                                type="text"
-                                                name="full_name"
-                                                value={formData.full_name}
-                                                onChange={handleChange}
+                                            <input type="text" name="full_name" value={formData.full_name} onChange={handleChange}
                                                 className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                placeholder="John Doe"
-                                                required
-                                            />
+                                                placeholder="John Doe" required />
                                         </div>
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-1.5">Email *</label>
                                         <div className="relative">
                                             <Mail size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                            <input
-                                                type="email"
-                                                name="email"
-                                                value={formData.email}
-                                                onChange={handleChange}
+                                            <input type="email" name="email" value={formData.email} onChange={handleChange}
                                                 className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                placeholder="email@example.com"
-                                                required
-                                            />
+                                                placeholder="email@example.com" required />
                                         </div>
                                     </div>
                                 </div>
@@ -392,27 +384,17 @@ const Register = () => {
                                         <label className="block text-sm font-medium text-gray-700 mb-1.5">Phone *</label>
                                         <div className="relative">
                                             <Phone size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                            <input
-                                                type="tel"
-                                                name="phone"
-                                                value={formData.phone}
-                                                onChange={handleChange}
+                                            <input type="tel" name="phone" value={formData.phone} onChange={handleChange}
                                                 className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                placeholder="0911-123456"
-                                                required
-                                            />
+                                                placeholder="0911-123456" required />
                                         </div>
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-1.5">Role *</label>
                                         <div className="relative">
                                             <Users size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                            <select
-                                                name="role"
-                                                value={formData.role}
-                                                onChange={handleChange}
-                                                className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                            >
+                                            <select name="role" value={formData.role} onChange={handleChange}
+                                                className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none">
                                                 <option value="parent">👨‍👩‍👧 Parent</option>
                                                 <option value="police">👮‍♂️ Police</option>
                                             </select>
@@ -425,20 +407,11 @@ const Register = () => {
                                         <label className="block text-sm font-medium text-gray-700 mb-1.5">Password *</label>
                                         <div className="relative">
                                             <Lock size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                            <input
-                                                type={showPassword ? 'text' : 'password'}
-                                                name="password"
-                                                value={formData.password}
-                                                onChange={handleChange}
+                                            <input type={showPassword ? 'text' : 'password'} name="password" value={formData.password} onChange={handleChange}
                                                 className="w-full pl-10 pr-12 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                placeholder="•••••••• (min 6 chars)"
-                                                required
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowPassword(!showPassword)}
-                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
-                                            >
+                                                placeholder="•••••••• (min 6 chars)" required />
+                                            <button type="button" onClick={() => setShowPassword(!showPassword)}
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition">
                                                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                                             </button>
                                         </div>
@@ -447,20 +420,11 @@ const Register = () => {
                                         <label className="block text-sm font-medium text-gray-700 mb-1.5">Confirm Password *</label>
                                         <div className="relative">
                                             <Lock size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                            <input
-                                                type={showConfirmPassword ? 'text' : 'password'}
-                                                name="confirmPassword"
-                                                value={formData.confirmPassword}
-                                                onChange={handleChange}
+                                            <input type={showConfirmPassword ? 'text' : 'password'} name="confirmPassword" value={formData.confirmPassword} onChange={handleChange}
                                                 className="w-full pl-10 pr-12 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                placeholder="••••••••"
-                                                required
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
-                                            >
+                                                placeholder="••••••••" required />
+                                            <button type="button" onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition">
                                                 {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                                             </button>
                                         </div>
@@ -469,21 +433,13 @@ const Register = () => {
 
                                 {/* Image Upload */}
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                                        {getImageLabel()}
-                                    </label>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1.5">{getImageLabel()}</label>
                                     <div className="flex items-center gap-4">
                                         <label className="flex-1 cursor-pointer">
                                             <div className="flex items-center justify-center gap-2 px-4 py-3 border-2 border-dashed border-gray-300 rounded-xl hover:border-blue-500 transition bg-white/50">
                                                 <Upload size={20} className="text-gray-400" />
                                                 <span className="text-sm text-gray-600">Choose image</span>
-                                                <input
-                                                    type="file"
-                                                    accept="image/*"
-                                                    onChange={handleImageChange}
-                                                    className="hidden"
-                                                    required={formData.role === 'police'}
-                                                />
+                                                <input type="file" accept="image/*" onChange={handleImageChange} className="hidden" required={formData.role === 'police'} />
                                             </div>
                                         </label>
                                         {imagePreview && (
@@ -504,13 +460,8 @@ const Register = () => {
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Relationship to Student *</label>
                                                 <div className="relative">
                                                     <UserCheck size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <select
-                                                        name="relationship_to_student"
-                                                        value={formData.relationship_to_student}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        required
-                                                    >
+                                                    <select name="relationship_to_student" value={formData.relationship_to_student} onChange={handleChange}
+                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none" required>
                                                         <option value="">Select Relationship</option>
                                                         <option value="Father">Father</option>
                                                         <option value="Mother">Mother</option>
@@ -526,14 +477,9 @@ const Register = () => {
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Address</label>
                                                 <div className="relative">
                                                     <Home size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="address"
-                                                        value={formData.address}
-                                                        onChange={handleChange}
+                                                    <input type="text" name="address" value={formData.address} onChange={handleChange}
                                                         className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Full Address"
-                                                    />
+                                                        placeholder="Full Address" />
                                                 </div>
                                             </div>
                                         </div>
@@ -542,25 +488,16 @@ const Register = () => {
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Date of Birth</label>
                                                 <div className="relative">
                                                     <Calendar size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="date"
-                                                        name="date_of_birth"
-                                                        value={formData.date_of_birth}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                    />
+                                                    <input type="date" name="date_of_birth" value={formData.date_of_birth} onChange={handleChange}
+                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none" />
                                                 </div>
                                             </div>
                                             <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Gender</label>
                                                 <div className="relative">
                                                     <Users size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <select
-                                                        name="gender"
-                                                        value={formData.gender}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                    >
+                                                    <select name="gender" value={formData.gender} onChange={handleChange}
+                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none">
                                                         <option value="">Select Gender</option>
                                                         <option value="male">Male</option>
                                                         <option value="female">Female</option>
@@ -574,28 +511,18 @@ const Register = () => {
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Occupation</label>
                                                 <div className="relative">
                                                     <Briefcase size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="occupation"
-                                                        value={formData.occupation}
-                                                        onChange={handleChange}
+                                                    <input type="text" name="occupation" value={formData.occupation} onChange={handleChange}
                                                         className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Your Occupation"
-                                                    />
+                                                        placeholder="Your Occupation" />
                                                 </div>
                                             </div>
                                             <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Emergency Contact</label>
                                                 <div className="relative">
                                                     <PhoneCall size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="tel"
-                                                        name="emergency_contact"
-                                                        value={formData.emergency_contact}
-                                                        onChange={handleChange}
+                                                    <input type="tel" name="emergency_contact" value={formData.emergency_contact} onChange={handleChange}
                                                         className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Emergency Contact Number"
-                                                    />
+                                                        placeholder="Emergency Contact Number" />
                                                 </div>
                                             </div>
                                         </div>
@@ -614,30 +541,18 @@ const Register = () => {
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Badge Number *</label>
                                                 <div className="relative">
                                                     <BadgeCheck size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="badge_number"
-                                                        value={formData.badge_number}
-                                                        onChange={handleChange}
+                                                    <input type="text" name="badge_number" value={formData.badge_number} onChange={handleChange}
                                                         className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Badge #"
-                                                        required
-                                                    />
+                                                        placeholder="Badge #" required />
                                                 </div>
                                             </div>
                                             <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Police Station *</label>
                                                 <div className="relative">
                                                     <Home size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="station"
-                                                        value={formData.station}
-                                                        onChange={handleChange}
+                                                    <input type="text" name="station" value={formData.station} onChange={handleChange}
                                                         className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Station Name"
-                                                        required
-                                                    />
+                                                        placeholder="Station Name" required />
                                                 </div>
                                             </div>
                                         </div>
@@ -647,11 +562,8 @@ const Register = () => {
 
                                 {/* Next Step Button */}
                                 <div className="flex justify-end">
-                                    <button
-                                        type="button"
-                                        onClick={handleNext}
-                                        className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl hover:shadow-lg hover:shadow-blue-500/30 transition-all hover:scale-105 flex items-center gap-2"
-                                    >
+                                    <button type="button" onClick={handleNext}
+                                        className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl hover:shadow-lg hover:shadow-blue-500/30 transition-all hover:scale-105 flex items-center gap-2">
                                         Next Step <ArrowRight size={18} />
                                     </button>
                                 </div>
@@ -662,11 +574,7 @@ const Register = () => {
                         {/* STEP 2: Additional Information */}
                         {/* ========================================== */}
                         {currentStep === 2 && (
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                className="space-y-4"
-                            >
+                            <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-4">
                                 <div className={`rounded-xl p-4 mb-4 ${
                                     formData.role === 'parent' ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300' :
                                     'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300'
@@ -677,85 +585,82 @@ const Register = () => {
                                     </p>
                                 </div>
 
-                                {/* Parent: Student Information */}
+                                {/* 🆕 Parent: Multiple Children Information */}
                                 {formData.role === 'parent' && (
-                                    <>
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                            <div>
-                                                <label className="block text-sm font-medium text-gray-700 mb-1.5">Student Name *</label>
-                                                <div className="relative">
-                                                    <User size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="student_name"
-                                                        value={formData.student_name}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Student Full Name"
-                                                        required
-                                                    />
+                                    <div className="space-y-6">
+                                        {children.map((child, index) => (
+                                            <div key={index} className="p-4 rounded-2xl border border-gray-200 bg-gray-50/50 relative">
+                                                {children.length > 1 && (
+                                                    <button type="button" onClick={() => removeChild(index)}
+                                                        className="absolute top-4 right-4 text-red-500 hover:bg-red-100 p-1.5 rounded-lg transition"
+                                                        title="Remove this child">
+                                                        <Trash2 size={18} />
+                                                    </button>
+                                                )}
+                                                
+                                                <h4 className="text-sm font-semibold text-gray-600 mb-3">
+                                                    Child {index + 1}
+                                                </h4>
+
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-gray-700 mb-1.5">Child Full Name *</label>
+                                                        <div className="relative">
+                                                            <User size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                            <input type="text" value={child.full_name}
+                                                                onChange={(e) => handleChildChange(index, 'full_name', e.target.value)}
+                                                                className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
+                                                                placeholder="Student Full Name" required={index === 0} />
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-gray-700 mb-1.5">Student ID Number *</label>
+                                                        <div className="relative">
+                                                            <BookOpen size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                            <input type="text" value={child.student_id_number}
+                                                                onChange={(e) => handleChildChange(index, 'student_id_number', e.target.value)}
+                                                                className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
+                                                                placeholder="e.g. Stu0481" required={index === 0} />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-gray-700 mb-1.5">Grade *</label>
+                                                        <div className="relative">
+                                                            <GraduationCap size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                            <select value={child.grade}
+                                                                onChange={(e) => handleChildChange(index, 'grade', e.target.value)}
+                                                                className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
+                                                                required={index === 0}>
+                                                                <option value="">Select Grade</option>
+                                                                {[...Array(12)].map((_, i) => (
+                                                                    <option key={i+1} value={i+1}>Grade {i+1}</option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-gray-700 mb-1.5">School *</label>
+                                                        <div className="relative">
+                                                            <School size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                            <input type="text" value={child.school_name}
+                                                                onChange={(e) => handleChildChange(index, 'school_name', e.target.value)}
+                                                                className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
+                                                                placeholder="School Name" required={index === 0} />
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             </div>
-                                            <div>
-                                                <label className="block text-sm font-medium text-gray-700 mb-1.5">Student ID Number</label>
-                                                <div className="relative">
-                                                    <BookOpen size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="student_id_number"
-                                                        value={formData.student_id_number}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="Student ID (if available)"
-                                                    />
-                                                </div>
-                                            </div>
+                                        ))}
+
+                                        <div className="flex justify-center mt-4">
+                                            <button type="button" onClick={addChild}
+                                                className="px-4 py-2 bg-blue-100 text-blue-700 rounded-xl font-medium hover:bg-blue-200 transition flex items-center gap-2">
+                                                <Plus size={18} /> Add Another Child
+                                            </button>
                                         </div>
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                            <div>
-                                                <label className="block text-sm font-medium text-gray-700 mb-1.5">Grade *</label>
-                                                <div className="relative">
-                                                    <GraduationCap size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <select
-                                                        name="student_grade"
-                                                        value={formData.student_grade}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        required
-                                                    >
-                                                        <option value="">Select Grade</option>
-                                                        <option value="1">Grade 1</option>
-                                                        <option value="2">Grade 2</option>
-                                                        <option value="3">Grade 3</option>
-                                                        <option value="4">Grade 4</option>
-                                                        <option value="5">Grade 5</option>
-                                                        <option value="6">Grade 6</option>
-                                                        <option value="7">Grade 7</option>
-                                                        <option value="8">Grade 8</option>
-                                                        <option value="9">Grade 9</option>
-                                                        <option value="10">Grade 10</option>
-                                                        <option value="11">Grade 11</option>
-                                                        <option value="12">Grade 12</option>
-                                                    </select>
-                                                </div>
-                                            </div>
-                                            <div>
-                                                <label className="block text-sm font-medium text-gray-700 mb-1.5">School *</label>
-                                                <div className="relative">
-                                                    <School size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                    <input
-                                                        type="text"
-                                                        name="student_school"
-                                                        value={formData.student_school}
-                                                        onChange={handleChange}
-                                                        className="w-full pl-10 pr-4 py-2.5 bg-white/50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent transition outline-none"
-                                                        placeholder="School Name"
-                                                        required
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </>
+                                    </div>
                                 )}
 
                                 {/* Police: Verification */}
@@ -770,18 +675,12 @@ const Register = () => {
 
                                 {/* Navigation Buttons */}
                                 <div className="flex gap-3 pt-4">
-                                    <button
-                                        type="button"
-                                        onClick={handleBack}
-                                        className="px-6 py-2.5 bg-gray-200 dark:bg-slate-700 text-gray-700 dark:text-gray-300 rounded-xl hover:bg-gray-300 dark:hover:bg-slate-600 transition hover:scale-105"
-                                    >
+                                    <button type="button" onClick={handleBack}
+                                        className="px-6 py-2.5 bg-gray-200 text-gray-700 rounded-xl hover:bg-gray-300 transition hover:scale-105">
                                         ← Back
                                     </button>
-                                    <button
-                                        type="submit"
-                                        disabled={loading}
-                                        className="flex-1 px-6 py-2.5 bg-gradient-to-r from-green-600 to-emerald-600 text-white rounded-xl hover:shadow-lg hover:shadow-green-500/30 transition-all hover:scale-105 flex items-center justify-center gap-2 disabled:opacity-50"
-                                    >
+                                    <button type="submit" disabled={loading}
+                                        className="flex-1 px-6 py-2.5 bg-gradient-to-r from-green-600 to-emerald-600 text-white rounded-xl hover:shadow-lg hover:shadow-green-500/30 transition-all hover:scale-105 flex items-center justify-center gap-2 disabled:opacity-50">
                                         {loading ? (
                                             <span className="flex items-center gap-2">
                                                 <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
