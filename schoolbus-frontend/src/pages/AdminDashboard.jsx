@@ -582,7 +582,7 @@ const AdminDashboard = () => {
         setEditingItem(null);
         setFormData({
             full_name: '', grade: '', school_name: '', bus_id: '',
-            stop_id: '', parent_id: '', student_id_number: '',
+            stop_id: '', parent_id: '', parent_email: '', student_id_number: '',
         });
         setFormError('');
         setShowStudentModal(true);
@@ -597,30 +597,31 @@ const AdminDashboard = () => {
             bus_id: student.bus_id || '',
             stop_id: student.stop_id || '',
             parent_id: student.parent_id || '',
+            parent_email: student.parent_email || '',
             student_id_number: student.student_id_number || '',
         });
         setFormError('');
         setShowStudentModal(true);
     };
           // 🆕 Auto-fill Parent ID when email is typed
+    // Automatically link a student to an existing parent account by email.
     const handleParentEmailChange = (e) => {
         const email = e.target.value;
-        setFormData(prev => ({ ...prev, parent_email: email }));
+        const normalizedEmail = email.trim().toLowerCase();
 
-        // Look through the users list to find a parent with this email
-        if (email) {
-            const foundParent = users.find(
-                u => u.role === 'parent' && u.email.toLowerCase() === email.toLowerCase()
-            );
-            
-            if (foundParent) {
-                // Automatically update the Parent ID box
-                setFormData(prev => ({ ...prev, parent_id: foundParent.id }));
-            }
-        } else {
-            // If they delete the email, clear the ID
-            setFormData(prev => ({ ...prev, parent_id: '' }));
-        }
+        const foundParent = normalizedEmail
+            ? users.find(
+                u => u.role === 'parent' &&
+                    (u.email || '').trim().toLowerCase() === normalizedEmail
+            )
+            : null;
+
+        // Clear an old parent ID when the email is changed to an unknown address.
+        setFormData(prev => ({
+            ...prev,
+            parent_email: email,
+            parent_id: foundParent ? foundParent.id : ''
+        }));
     };
     const handleDeleteStudent = async (id) => {
         if (!window.confirm('Delete this student?')) return;
@@ -1486,6 +1487,11 @@ const AdminDashboard = () => {
                                             </span>
                                         </div>
                                         <p className="text-sm text-gray-500 dark:text-gray-400 truncate">{userItem.email}</p>
+                                        {userItem.role === 'parent' && (
+                                            <p className="text-xs text-blue-600 dark:text-blue-400 font-medium">
+                                                Parent ID: {userItem.id}
+                                            </p>
+                                        )}
                                         <p className="text-xs text-gray-400 dark:text-gray-500">Phone: {userItem.phone || '--'}</p>
                                         <div className="flex flex-wrap gap-1 mt-1">
                                             <span className={`text-xs px-2 py-0.5 rounded-full ${userItem.is_approved ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'}`}>
@@ -1731,7 +1737,9 @@ const AdminDashboard = () => {
             const matchesSearch = !searchTerm ||
                 s.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 s.student_id_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                s.parent_name?.toLowerCase().includes(searchTerm.toLowerCase());
+                s.parent_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                s.parent_email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                String(s.parent_id || '').includes(searchTerm);
             const matchesGrade = !selectedGrade || String(s.grade) === String(selectedGrade); // 🆕
             return matchesSearch && matchesGrade;
         });
@@ -1810,10 +1818,21 @@ const AdminDashboard = () => {
                                     </div>
                                     <div className="flex-1 min-w-0">
                                         <p className="font-semibold text-gray-800 dark:text-white truncate">{student.full_name}</p>
-                                        <div className="flex flex-wrap gap-1 text-xs text-gray-500 dark:text-gray-400">
+                                        <div className="flex flex-wrap gap-2 text-xs text-gray-500 dark:text-gray-400 mt-1">
                                             <span className="flex items-center gap-1"><GraduationCap size={12} /> Gr: {student.grade || 'N/A'}</span>
                                             <span className="flex items-center gap-1"><Bus size={12} /> {student.bus_number || '--'}</span>
-                                            <span className="flex items-center gap-1"><User size={12} /> {student.parent_name || '--'}</span>
+                                        </div>
+                                        <div className="mt-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 p-2 text-xs space-y-1">
+                                            <p className="font-medium text-gray-700 dark:text-gray-300">
+                                                <User size={12} className="inline mr-1" />
+                                                Parent: {student.parent_name || 'Not linked'}
+                                            </p>
+                                            <p className="text-gray-500 dark:text-gray-400 break-all">
+                                                Parent ID: {student.parent_id || '--'}
+                                            </p>
+                                            <p className="text-gray-500 dark:text-gray-400 break-all">
+                                                Parent Email: {student.parent_email || '--'}
+                                            </p>
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-1">
@@ -1890,23 +1909,32 @@ const AdminDashboard = () => {
                                 className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
                         </div>
                         
-                        {/* 🆕 Parent ID & Email Inputs */}
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Parent ID</label>
-                            <input type="email" value={formData.parent_email || ''}
-    onChange={handleParentEmailChange} // 👈 Changed this line!
-    placeholder="parent@example.com"
-    className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Parent ID (Auto-filled)</label>
+                            <input
+                                type="text"
+                                value={formData.parent_id || ''}
+                                readOnly
+                                placeholder="Matched parent ID appears here"
+                                className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200"
+                            />
                         </div>
                     </div>
 
                     <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Parent Email (Auto-Link)</label>
-                        <input type="email" value={formData.parent_email || ''}
-                            onChange={(e) => setFormData({ ...formData, parent_email: e.target.value })}
-                            placeholder="parent@example.com"
-                            className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white" />
-                        <p className="text-xs text-gray-400 mt-1">Typing an email here will automatically find and link the parent ID.</p>
+                        <input
+                            type="email"
+                            value={formData.parent_email || ''}
+                            onChange={handleParentEmailChange}
+                            placeholder="Enter the registered parent email"
+                            className="w-full px-4 py-2 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white/50 dark:bg-slate-800/50 text-gray-800 dark:text-white"
+                        />
+                        <p className="text-xs text-gray-400 mt-1">
+                            {formData.parent_id
+                                ? 'Parent account found. The student will be linked to this parent.'
+                                : 'Enter an email that belongs to an existing parent account. The Parent ID will be filled automatically.'}
+                        </p>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
